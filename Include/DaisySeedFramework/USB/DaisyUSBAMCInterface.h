@@ -170,7 +170,9 @@ uint16_t DaisyUSBAMCInterface::PopSamples(NotNull<T> InterleavedBuffer, puint16_
 
 	const float Gain = (m_CurrentIsOutMuted ? 0.0 : m_CurrentOutVolume);
 
-#define POP_SAMPLE(BitsNum) \
+	switch (m_CurrentOutBitDepth)
+	{
+#define HANDLE_BIT_DEPTH(BitsNum) \
 	case BitDepths::BitDepths##BitsNum: \
 	{ \
 		for (uint16_t i = 0; i < SamplesToPop; ++i) \
@@ -182,12 +184,9 @@ uint16_t DaisyUSBAMCInterface::PopSamples(NotNull<T> InterleavedBuffer, puint16_
 		break; \
 	}
 
-	switch (m_CurrentOutBitDepth)
-	{
-		POP_SAMPLE(8);
-		POP_SAMPLE(16);
-		POP_SAMPLE(24);
-		POP_SAMPLE(32);
+		HANDLE_SUPPORTED_BIT_DEPTHS()
+
+#undef HANDLE_BIT_DEPTH
 	}
 
 	for (uint16_t i = SamplesToPop; i < TotalSampleCount; ++i)
@@ -199,8 +198,6 @@ uint16_t DaisyUSBAMCInterface::PopSamples(NotNull<T> InterleavedBuffer, puint16_
 #endif
 
 	return SamplesToPop;
-
-#undef POP_SAMPLE
 }
 
 template <typename T>
@@ -214,32 +211,29 @@ void DaisyUSBAMCInterface::PushSamples(NotNull<const T> InterleavedBuffer, puint
 
 	const float Gain = (m_CurrentIsInMuted ? 0.0 : m_CurrentInVolume);
 
-#define PUSH_SAMPLE(BitsNum) \
-	case BitDepths::BitDepths##BitsNum: \
-	{ \
-		for (uint16_t i = 0; i < SamplesToPush; ++i) \
-		{ \
-			T sample = Math::ClampSignal(InterleavedBuffer[i]); \
-			int##BitsNum##_t pcm##BitsNum = (int##BitsNum##_t)(sample * INT##BitsNum##_MAX * Gain); \
-			m_TransmitFIFO.Push(reinterpret_cast<const uint8_t*>(&pcm##BitsNum), sizeof(int##BitsNum##_t)); \
-		} \
-		break; \
-	}
-
 	switch (m_CurrentInBitDepth)
 	{
-		PUSH_SAMPLE(8);
-		PUSH_SAMPLE(16);
-		PUSH_SAMPLE(24);
-		PUSH_SAMPLE(32);
+#define HANDLE_BIT_DEPTH(BitsNum) \
+		case BitDepths::BitDepths##BitsNum: \
+		{ \
+			for (uint16_t i = 0; i < SamplesToPush; ++i) \
+			{ \
+				T sample = Math::ClampSignal(InterleavedBuffer[i] * Gain); \
+				int##BitsNum##_t pcm##BitsNum = Math::Round<int##BitsNum##_t, double>((double)sample * INT##BitsNum##_MAX); \
+				m_TransmitFIFO.Push(reinterpret_cast<const uint8_t*>(&pcm##BitsNum), sizeof(int##BitsNum##_t)); \
+			} \
+			break; \
+		}
+
+		HANDLE_SUPPORTED_BIT_DEPTHS()
+
+#undef HANDLE_BIT_DEPTH
 	}
 
 #ifdef ENABLE_USB_AMC_DEBUG
 	if (SamplesToPush < TotalSampleCount)
 		m_DebugStatsIn.Overrun++;
 #endif
-
-#undef PUSH_SAMPLE
 }
 
 #endif
