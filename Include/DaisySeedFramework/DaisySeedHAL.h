@@ -7,6 +7,8 @@
 #include "DaisyInclude.h"
 #include "USB/DaisyUSB.h"
 #include "Firmware.h"
+#include "DaisyTimerPWM.h"
+#include "DaisyDMAPWM.h"
 #include <DigitalSignalProcessing/IHAL.h>
 #include <DigitalSignalProcessing/Allocator.h>
 
@@ -47,14 +49,6 @@ private:
 		uint8_t Pin;
 		PinModes Mode;
 		bool Used;
-	};
-
-	struct PWMPinState
-	{
-	public:
-		PinState<daisy::GPIO>* State;
-		float TargetValue;
-		float CurrentValue;
 	};
 
 public:
@@ -99,16 +93,9 @@ public:
 		return true;
 	}
 
-	void SetPWMResolution(cc_float<8, 16> Value) override;
-
-	uint8_t GetPWMResolution(void) const override
-	{
-		return m_PWMResolution;
-	}
-
 	void SetPinMode(uint8_t Pin, PinModes Mode) override;
 
-	float AnalogRead(uint8_t Pin) const override;
+	cc_ratio_t AnalogRead(uint8_t Pin) const override;
 
 	bool DigitalRead(uint8_t Pin) const override;
 
@@ -174,7 +161,7 @@ private:
 
 	uint8_t GetDigitalPinIndex(uint8_t Pin) const;
 
-	PWMPinState* FindOrGetPWMPin(uint8_t Pin);
+	void ReleasePWMPin(uint8_t Pin);
 
 private:
 	daisy::DaisySeed m_Hardware;
@@ -195,8 +182,8 @@ private:
 
 	StaticArray<PinState<daisy::GPIO>, (uint8_t)GPIOPins::COUNT> m_DigitalPins;
 
-	StaticArray<PWMPinState, (uint8_t)GPIOPins::COUNT> m_PWMPins;
-	uint8_t m_LastFreePWMPinIndex;
+	DaisyTimerPWM m_TimerPWM;
+	DaisyDMAPWM m_DMAPWM;
 
 	uint8_t m_PWMResolution;
 	uint32_t m_PWMMaxDutyCycle;

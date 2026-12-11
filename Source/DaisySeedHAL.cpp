@@ -13,13 +13,9 @@ DaisySeedHAL::DaisySeedHAL(const CreationInfo& Info)
 	m_AnalogPins{},
 	m_LastFreeAnalogPinIndex(0),
 	m_DigitalPins{},
-	m_PWMPins{},
-	m_LastFreePWMPinIndex(0),
 	m_PWMResolution(0),
 	m_PWMMaxDutyCycle(0)
-{
-	SetPWMResolution(16);
-}
+{}
 
 void DaisySeedHAL::Setup(const SetupInfo& Info)
 {
@@ -121,22 +117,18 @@ bool DaisySeedHAL::IsInOutputMode(uint8_t Pin) const
 
 	const PinState<daisy::GPIO>& digitalPinState = GetDigitalPinState(Pin);
 
-	return (digitalPinState.Mode == PinModes::DigitalOutput || digitalPinState.Mode == PinModes::PWM);
-}
-
-void DaisySeedHAL::SetPWMResolution(cc_float<8, 16> Value)
-{
-	m_PWMResolution = Value;
-	m_PWMMaxDutyCycle = (1 << m_PWMResolution) - 1;
+	return (digitalPinState.Mode == PinModes::DigitalOutput || digitalPinState.Mode == PinModes::AnyPWM || digitalPinState.Mode == PinModes::DMAPWM || digitalPinState.Mode == PinModes::TimerPWM);
 }
 
 void DaisySeedHAL::SetPinMode(uint8_t Pin, PinModes Mode)
 {
 	ASSERT((Mode != PinModes::AnalogInput && Mode != PinModes::DigitalInput) || IsAnInputPin(Pin), "Pin %i is not an input pin", Pin);
 	ASSERT(Mode != PinModes::DigitalOutput || IsAnOutputPin(Pin), "Pin %i is not an output pin", Pin);
-	ASSERT(Mode != PinModes::PWM || IsAPWMPin(Pin), "Pin %i is not an PWM pin", Pin);
+	ASSERT(Mode != PinModes::AnyPWM && Mode != PinModes::DMAPWM && Mode != PinModes::TimerPWM || IsAPWMPin(Pin), "Pin %i is not an PWM pin", Pin);
 
 	daisy::Pin pin = GetPin(Pin);
+
+	ReleasePWMPin(Pin);
 
 	if (Mode == PinModes::AnalogInput && IsAnAnalogPin(Pin))
 	{
@@ -161,16 +153,39 @@ void DaisySeedHAL::SetPinMode(uint8_t Pin, PinModes Mode)
 	state.Used = true;
 	state.Mode = Mode;
 
-	if (Mode == PinModes::PWM)
+	if (Mode == PinModes::AnyPWM)
 	{
-		PWMPinState* pwmPinState = FindOrGetPWMPin(Pin);
-		pwmPinState->State = &state;
-		pwmPinState->CurrentValue = 0;
-		pwmPinState->TargetValue = 0;
+		if (m_TimerPWM.AddPin(pin))
+			Mode = PinModes::TimerPWM;
+		else if (m_DMAPWM.AddPin(pin))
+			Mode = PinModes::DMAPWM;
+		else
+			ASSERT(false, "Pin %i is not a valid PWM pin", Pin);
+	}
+
+	if (Mode == PinModes::DMAPWM)
+	{
+		state.Object.Write(false);
+
+		m_DMAPWM.AddPin(pin);
+	}
+	else if (Mode == PinModes::TimerPWM)
+	{
+		state.Object.Write(false);
+
+		m_TimerPWM.AddPin(pin);
 	}
 }
 
-float DaisySeedHAL::AnalogRead(uint8_t Pin) const
+void DaisySeedHAL::ReleasePWMPin(uint8_t Pin)
+{
+	const daisy::Pin pin = GetPin(Pin);
+
+	m_TimerPWM.RemovePin(pin);
+	m_DMAPWM.RemovePin(pin);
+}
+
+cc_ratio_t DaisySeedHAL::AnalogRead(uint8_t Pin) const
 {
 	ASSERT(IsAnAnalogPin(Pin), "Pin %i is not an analog pin", Pin);
 
@@ -199,7 +214,13 @@ void DaisySeedHAL::PWMWrite(uint8_t Pin, cc_ratio_t Value)
 {
 	ASSERT(IsInOutputMode(Pin), "Pin %i is not in output mode", Pin);
 
-	FindOrGetPWMPin(Pin)->TargetValue = Math::Cube(Value);
+	const daisy::Pin pin = GetPin(Pin);
+	const float duty = Math::Cube(Value);
+
+	if (m_TimerPWM.HasPin(pin))
+		m_TimerPWM.Write(pin, duty);
+	else
+		m_DMAPWM.Write(pin, duty);
 }
 
 uint32_t DaisySeedHAL::GetTimeFrequency(void) const
@@ -342,20 +363,6 @@ void DaisySeedHAL::Update(void)
 {
 	//m_USBInterface.Update();
 
-	const uint16_t SAMPLE_RATE = 1000;
-	const float STEP = 120.0F / SAMPLE_RATE;
-
-	for (uint8_t i = 0; i < m_LastFreePWMPinIndex; ++i)
-	{
-		PWMPinState& pwmPin = m_PWMPins[i];
-
-		pwmPin.CurrentValue += STEP;
-		if (pwmPin.CurrentValue > 1)
-			pwmPin.CurrentValue -= 1;
-
-		pwmPin.State->Object.Write(pwmPin.CurrentValue < pwmPin.TargetValue ? true : false);
-	}
-
 	m_FullSpeedUSB.Update();
 	m_HighSpeedUSB.Update();
 }
@@ -430,20 +437,5 @@ uint8_t DaisySeedHAL::GetDigitalPinIndex(uint8_t Pin) const
 	return (uint8_t)Pin - (uint8_t)GPIOPins::Pin0;
 }
 
-DaisySeedHAL::PWMPinState* DaisySeedHAL::FindOrGetPWMPin(uint8_t Pin)
-{
-	for (uint8_t i = 0; i < m_PWMPins.GetLength(); ++i)
-	{
-		auto& state = m_PWMPins[i];
-		if (state.State == nullptr || state.State->Pin != Pin)
-			continue;
-
-		return &state;
-	}
-
-	ASSERT(m_LastFreePWMPinIndex < (uint8_t)GPIOPins::COUNT, "Out of free PWM pin states");
-
-	return &m_PWMPins[m_LastFreePWMPinIndex++];
-}
 
 #endif

@@ -114,6 +114,8 @@
     <ClCompile Include="Source\Barrier.cpp" />
     <ClCompile Include="Source\Firmware.cpp" />
     <ClCompile Include="Source\DaisySeedHAL.cpp" />
+    <ClCompile Include="Source\DaisyDMAPWM.cpp" />
+    <ClCompile Include="Source\DaisyTimerPWM.cpp" />
     <ClCompile Include="Source\ILI9341_HAL.cpp" />
     <ClCompile Include="Source\LCDCanvas.cpp" />
     <ClCompile Include="Source\SDL_HAL.cpp" />
@@ -139,6 +141,8 @@
     <ClInclude Include="Include\DaisySeedFramework\DaisyInclude.h" />
     <ClInclude Include="Include\DaisySeedFramework\DaisyPersistentBlob.h" />
     <ClInclude Include="Include\DaisySeedFramework\DaisySeedHAL.h" />
+    <ClInclude Include="Include\DaisySeedFramework\DaisyDMAPWM.h" />
+    <ClInclude Include="Include\DaisySeedFramework\DaisyTimerPWM.h" />
     <ClInclude Include="Include\DaisySeedFramework\Factory.h" />
     <ClInclude Include="Include\DaisySeedFramework\Font.h" />
     <ClInclude Include="Include\DaisySeedFramework\ILI9341_HAL.h" />

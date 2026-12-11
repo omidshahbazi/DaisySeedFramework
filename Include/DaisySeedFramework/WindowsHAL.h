@@ -93,18 +93,10 @@ public:
 		return true;
 	}
 
-	void SetPWMResolution(cc_float<8, 16> Value) override
-	{}
-
-	uint8_t GetPWMResolution(void) const override
-	{
-		return 0;
-	}
-
 	void SetPinMode(uint8_t Pin, PinModes Mode) override
 	{}
 
-	float AnalogRead(uint8_t Pin) const override
+	cc_ratio_t AnalogRead(uint8_t Pin) const override
 	{
 		return 0;
 	}
