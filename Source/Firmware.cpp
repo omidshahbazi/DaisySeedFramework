@@ -50,7 +50,7 @@ bool Firmware::StartUpdate(uint32_t Size)
 	{
 		uint32_t address = QSPI_BOOTLOADER_RESERVED_SIZE + (i * QSPI_MAX_ERASE_SIZE);
 
-		if (m_HAL->ErasePersistentData(address, QSPI_MAX_ERASE_SIZE))
+		if (!m_HAL->ErasePersistentData(address, QSPI_MAX_ERASE_SIZE))
 			return false;
 	}
 
@@ -82,7 +82,7 @@ bool Firmware::WritePage(const uint8_t* Buffer, uint16_t Length, uint32_t Checks
 
 	ASSERT(writeLength >= QSPI_PAGE_SIZE, "writeLength cannot be less than page-size");
 
-	if (m_HAL->WritePersistentData(address, Buffer, writeLength))
+	if (!m_HAL->WritePersistentData(address, Buffer, writeLength))
 		return false;
 
 	m_Offset += Length;
