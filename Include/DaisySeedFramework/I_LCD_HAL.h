@@ -27,6 +27,13 @@ public:
 
 	virtual void DrawPixel(Point Position, Color Color) = 0;
 
+	virtual void DrawFilledRectangle(Point Position, uint16_t Width, uint16_t Height, Color Color)
+	{
+		for (uint32_t j = 0; j < Height; ++j)
+			for (uint32_t i = 0; i < Width; ++i)
+				DrawPixel({ Position.X + i, Position.Y + j }, Color);
+	}
+
 	virtual const Point& GetDimension(void) const = 0;
 };
 

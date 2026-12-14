@@ -43,6 +43,8 @@ public:
 
 	void DrawPixel(Point Position, Color Color) override;
 
+	void DrawFilledRectangle(Point Position, uint16_t Width, uint16_t Height, Color Color) override;
+
 	const Point& GetDimension(void) const override
 	{
 		return m_Dimension;

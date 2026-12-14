@@ -124,9 +124,7 @@ void LCDCanvas::DrawRectangle(int16_t X, int16_t Y, uint16_t Width, uint16_t Hei
 
 void LCDCanvas::DrawFilledRectangle(int16_t X, int16_t Y, uint16_t Width, uint16_t Height, Color Color)
 {
-	for (uint32_t j = 0; j < Height; ++j)
-		for (uint32_t i = 0; i < Width; ++i)
-			DrawPixel(X + i, Y + j, Color);
+	m_HAL->DrawFilledRectangle({ X, Y }, Width, Height, Color);
 }
 
 void LCDCanvas::DrawFilledParallelogram(uint16_t LeftTopX, uint16_t LeftTopY, uint16_t LeftBottomX, uint16_t LeftBottomY, uint16_t RightTopX, uint16_t RightTopY, uint16_t RightBottomX, uint16_t RightBottomY, Color Color)
@@ -382,24 +380,46 @@ uint8_t LCDCanvas::DrawCharacter(int16_t X, int16_t Y, char Character, const Fon
 	int16_t originX = X + (IgnoreOffset ? 0 : GlyphXOffset);
 	int16_t originY = Y + (IgnoreOffset ? 0 : GlyphYOffset);
 
+	const bool IsScaled = (Font.Scale != 1);
+
+	uint8_t alphas[4];
+	for (uint8_t i = 0; i < 4; ++i)
+		alphas[i] = ::Color::CombineValues(PIXEL_ALPHA_VALUES[i], Color.A);
+
 	for (uint16_t ty = 0; ty < TargetHeight; ++ty)
-		for (uint16_t tx = 0; tx < TargetWidth; ++tx)
+	{
+		const uint8_t y = (IsScaled ? ty / Font.Scale : ty);
+		const Font::DataType* const rowData = CharData + (y * Pitch);
+
+		// Neighbour pixels with the same value are drawn together
+		uint16_t runStart = 0;
+		uint8_t runValue = 0;
+
+		for (uint16_t tx = 0; tx <= TargetWidth; ++tx)
 		{
-			uint8_t x = tx / Font.Scale;
-			uint8_t y = ty / Font.Scale;
+			uint8_t value = 0;
+			if (tx < TargetWidth)
+			{
+				const uint8_t x = (IsScaled ? tx / Font.Scale : tx);
+				const uint16_t bitOffset = x * Font.BitsPerPixel;
 
-			uint8_t dataOffset = (x * Font.BitsPerPixel) / BitsInDataType;
-			Font::DataType data = CharData[dataOffset + (y * Pitch)];
+				value = (rowData[bitOffset / BitsInDataType] >> (bitOffset % BitsInDataType)) & Mask;
+			}
 
-			uint8_t bitIndex = (x * Font.BitsPerPixel) % BitsInDataType;
-			uint8_t value = PIXEL_ALPHA_VALUES[(data >> bitIndex) & Mask];
-			if (value == 0)
+			if (value == runValue)
 				continue;
 
-			color.A = Color::CombineValues(value, Color.A);
+			if (runValue != 0)
+			{
+				color.A = alphas[runValue];
 
-			DrawPixel(originX + tx, originY + ty, color);
+				m_HAL->DrawFilledRectangle({ originX + runStart, originY + ty }, tx - runStart, 1, color);
+			}
+
+			runStart = tx;
+			runValue = value;
 		}
+	}
 
 	return GlyphAdvance;
 }

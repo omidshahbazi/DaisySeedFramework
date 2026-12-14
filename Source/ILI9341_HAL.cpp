@@ -84,11 +84,8 @@ void ILI9341_HAL::SetTargetFrameRate(puint8_t Value)
 
 void ILI9341_HAL::Clear(Color Color)
 {
-	uint16_t color = Color.R5G6B5();
-
-	for (uint32_t y = 0; y < m_Dimension.Y; ++y)
-		for (uint32_t x = 0; x < m_Dimension.X; ++x)
-			m_FrameBuffer[x + (y * m_Dimension.X)] = SWAP_ENDIAN_16BIT(color);
+	Color.A = 255;
+	DrawFilledRectangle({ 0, 0 }, m_Dimension.X, m_Dimension.Y, Color);
 
 	Memory::Set(m_FrameBufferDirty, 1, FRAME_BUFFER_CHUNK_COUNT);
 }
@@ -100,6 +97,48 @@ void ILI9341_HAL::DrawPixel(Point Position, Color Color)
 		return;
 
 	PaintPixel(Position.X, Position.Y, Color.R5G6B5(), Color.A);
+}
+
+void ILI9341_HAL::DrawFilledRectangle(Point Position, uint16_t Width, uint16_t Height, Color Color)
+{
+	const int32_t startX = Math::Max((int32_t)Position.X, (int32_t)0);
+	const int32_t startY = Math::Max((int32_t)Position.Y, (int32_t)0);
+	const int32_t endX = Math::Min((int32_t)Position.X + Width, (int32_t)m_Dimension.X);
+	const int32_t endY = Math::Min((int32_t)Position.Y + Height, (int32_t)m_Dimension.Y);
+
+	if (startX >= endX || startY >= endY)
+		return;
+
+	const uint16_t r5g6b5 = Color.R5G6B5();
+
+	if (Color.A != 255)
+	{
+		for (int32_t y = startY; y < endY; ++y)
+			for (int32_t x = startX; x < endX; ++x)
+				PaintPixel(x, y, r5g6b5, Color.A);
+
+		return;
+	}
+
+	const uint32_t stride = m_Dimension.X;
+	const uint32_t rowLength = endX - startX;
+	uint16_t* const firstRow = m_FrameBuffer + startX + (startY * stride);
+
+	// Fill the first row, then copy it to the rest
+	const uint16_t value = SWAP_ENDIAN_16BIT(r5g6b5);
+	for (uint32_t i = 0; i < rowLength; ++i)
+		firstRow[i] = value;
+
+	uint16_t* row = firstRow;
+	for (int32_t y = startY + 1; y < endY; ++y)
+	{
+		row += stride;
+		Memory::Copy(firstRow, row, rowLength);
+	}
+
+	const uint32_t firstChunk = (startX + (startY * stride)) / m_FrameBufferChunkSize;
+	const uint32_t lastChunk = ((endX - 1) + ((endY - 1) * stride)) / m_FrameBufferChunkSize;
+	Memory::Set(m_FrameBufferDirty + firstChunk, 1, lastChunk - firstChunk + 1);
 }
 
 void ILI9341_HAL::PaintPixel(int16_t X, int16_t Y, uint16_t R5G6B5, uint8_t Alpha)
@@ -436,7 +475,12 @@ void ILI9341_HAL::UpdateDataDMA(void)
 	}
 
 	if (!found)
+	{
+		m_IsDMABusy = false;
+		m_LastFrameBufferDirtyIndex = 0;
+
 		return;
+	}
 
 	const uint16_t chunkHeight = m_FrameBufferChunkSize / m_Dimension.X;
 
@@ -460,10 +504,16 @@ void ILI9341_HAL::UpdateDataDMA(void)
 
 void ILI9341_HAL::OnDMATransmissionCompleted(void* Context, daisy::SpiHandle::Result Result)
 {
-	if (Result != daisy::SpiHandle::Result::OK)
-		return;
-
 	ILI9341_HAL* thisPtr = static_cast<ILI9341_HAL*>(Context);
+
+	if (Result != daisy::SpiHandle::Result::OK)
+	{
+		// The chunk is still dirty, so the next Update sends it again
+		thisPtr->m_IsDMABusy = false;
+		thisPtr->m_LastFrameBufferDirtyIndex = 0;
+
+		return;
+	}
 
 	thisPtr->m_FrameBufferDirty[thisPtr->m_LastFrameBufferDirtyIndex] = false;
 
