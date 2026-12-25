@@ -43,12 +43,6 @@
     <ClCompile Include="Source\DaisySeedHAL.cpp">
       <Filter>Source</Filter>
     </ClCompile>
-    <ClCompile Include="Source\DMAPWM.cpp">
-      <Filter>Source</Filter>
-    </ClCompile>
-    <ClCompile Include="Source\TimerPWM.cpp">
-      <Filter>Source</Filter>
-    </ClCompile>
     <ClCompile Include="Source\ILI9341_HAL.cpp">
       <Filter>Source</Filter>
     </ClCompile>
@@ -103,6 +97,12 @@
     <ClCompile Include="Source\VST3HAL.cpp">
       <Filter>Source</Filter>
     </ClCompile>
+    <ClCompile Include="Source\DaisyDMAPWM.cpp">
+      <Filter>Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\DaisyTimerPWM.cpp">
+      <Filter>Source</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Include\DaisySeedFramework\Common.h">
@@ -112,12 +112,6 @@
       <Filter>Include\DaisySeedFramework</Filter>
     </ClInclude>
     <ClInclude Include="Include\DaisySeedFramework\DaisySeedHAL.h">
-      <Filter>Include\DaisySeedFramework</Filter>
-    </ClInclude>
-    <ClInclude Include="Include\DaisySeedFramework\DMAPWM.h">
-      <Filter>Include\DaisySeedFramework</Filter>
-    </ClInclude>
-    <ClInclude Include="Include\DaisySeedFramework\TimerPWM.h">
       <Filter>Include\DaisySeedFramework</Filter>
     </ClInclude>
     <ClInclude Include="Include\DaisySeedFramework\ILI9341_HAL.h">
@@ -232,6 +226,12 @@
       <Filter>Include\DaisySeedFramework</Filter>
     </ClInclude>
     <ClInclude Include="Include\DaisySeedFramework\VST3HAL.h">
+      <Filter>Include\DaisySeedFramework</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\DaisySeedFramework\DaisyDMAPWM.h">
+      <Filter>Include\DaisySeedFramework</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\DaisySeedFramework\DaisyTimerPWM.h">
       <Filter>Include\DaisySeedFramework</Filter>
     </ClInclude>
   </ItemGroup>
