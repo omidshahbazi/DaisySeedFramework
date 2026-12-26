@@ -6,6 +6,7 @@
 #include <DigitalSignalProcessing/Memory.h>
 #include <DigitalSignalProcessing/ExtendedDataTypes.h>
 #include <DigitalSignalProcessing/NotNull.h>
+#include <DigitalSignalProcessing/Math.h>
 
 template <typename T, bool AllowOverwrite = true>
 struct RingBuffer
@@ -47,29 +48,27 @@ public:
 
 	uint16_t Push(const T* Values, uint16_t Count)
 	{
-		uint16_t written = 0;
-		while (written < Count)
+		if constexpr (AllowOverwrite)
 		{
-			if (m_Count >= m_Capacity)
-			{
-				if constexpr (AllowOverwrite)
-				{
-					m_Buffer[m_Head] = Values[written];
-					m_Head = (m_Head + 1) % m_Capacity;
-					m_Tail = (m_Tail + 1) % m_Capacity;
-				}
-				else
-					break;
-			}
-			else
-			{
-				m_Buffer[m_Head] = Values[written];
-				m_Head = (m_Head + 1) % m_Capacity;
-				++m_Count;
-			}
-			++written;
+			for (uint16_t i = 0; i < Count; ++i)
+				Push(Values[i]);
+
+			return Count;
 		}
-		return written;
+		else
+		{
+			const uint16_t total = Math::Min(Count, GetFreeSpace());
+			const uint16_t first = Math::Min(total, m_Capacity - m_Head);
+
+			// The second part is what goes past the end of the buffer
+			Memory::Copy(Values, m_Buffer + m_Head, first);
+			Memory::Copy(Values + first, m_Buffer, total - first);
+
+			m_Head = (m_Head + total) % m_Capacity;
+			m_Count += total;
+
+			return total;
+		}
 	}
 
 	bool Pop(T& OutValue)
@@ -85,17 +84,18 @@ public:
 
 	uint16_t Pop(NotNull<T> OutBuffer, puint16_t Count)
 	{
-		uint16_t readCount = 0;
-		while (readCount < Count && m_Count > 0)
-		{
-			if (OutBuffer != nullptr)
-				OutBuffer[readCount] = m_Buffer[m_Tail];
+		T* buffer = OutBuffer;
 
-			m_Tail = (m_Tail + 1) % m_Capacity;
-			--m_Count;
-			++readCount;
-		}
-		return readCount;
+		const uint16_t total = Math::Min((uint16_t)Count, m_Count);
+		const uint16_t first = Math::Min(total, m_Capacity - m_Tail);
+
+		Memory::Copy(m_Buffer + m_Tail, buffer, first);
+		Memory::Copy(m_Buffer, buffer + first, total - first);
+
+		m_Tail = (m_Tail + total) % m_Capacity;
+		m_Count -= total;
+
+		return total;
 	}
 
 	void Clear(void)

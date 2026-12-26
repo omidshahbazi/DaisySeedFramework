@@ -10,6 +10,9 @@
 
 class DaisyUSBAMCInterface : public IUSBAMCInterface, public DaisyUSBInterfaceCommon
 {
+private:
+	static constexpr uint8_t ChunkSize = 32;
+
 #ifdef ENABLE_USB_AMC_DEBUG
 private:
 	struct DebugStats
@@ -175,11 +178,13 @@ uint16_t DaisyUSBAMCInterface::PopSamples(NotNull<T> InterleavedBuffer, puint16_
 #define HANDLE_BIT_DEPTH(BitsNum) \
 	case BitDepths::BitDepths##BitsNum: \
 	{ \
-		for (uint16_t i = 0; i < SamplesToPop; ++i) \
+		int##BitsNum##_t pcm[ChunkSize]; \
+		for (uint16_t i = 0; i < SamplesToPop; i += ChunkSize) \
 		{ \
-			int##BitsNum##_t pcm##BitsNum; \
-			m_ReceiveFIFO.Pop(reinterpret_cast<uint8_t*>(&pcm##BitsNum), sizeof(int##BitsNum##_t)); \
-			InterleavedBuffer[i] = ((T)pcm##BitsNum / INT##BitsNum##_MAX) * Gain; \
+			const uint16_t count = Math::Min(ChunkSize, SamplesToPop - i); \
+			m_ReceiveFIFO.Pop(reinterpret_cast<uint8_t*>(pcm), count * sizeof(int##BitsNum##_t)); \
+			for (uint16_t j = 0; j < count; ++j) \
+				InterleavedBuffer[i + j] = ((T)pcm[j] / INT##BitsNum##_MAX) * Gain; \
 		} \
 		break; \
 	}
@@ -216,11 +221,16 @@ void DaisyUSBAMCInterface::PushSamples(NotNull<const T> InterleavedBuffer, puint
 #define HANDLE_BIT_DEPTH(BitsNum) \
 		case BitDepths::BitDepths##BitsNum: \
 		{ \
-			for (uint16_t i = 0; i < SamplesToPush; ++i) \
+			int##BitsNum##_t pcm[ChunkSize]; \
+			for (uint16_t i = 0; i < SamplesToPush; i += ChunkSize) \
 			{ \
-				T sample = Math::ClampSignal(InterleavedBuffer[i] * Gain); \
-				int##BitsNum##_t pcm##BitsNum = Math::Round<int##BitsNum##_t, double>((double)sample * INT##BitsNum##_MAX); \
-				m_TransmitFIFO.Push(reinterpret_cast<const uint8_t*>(&pcm##BitsNum), sizeof(int##BitsNum##_t)); \
+				const uint16_t count = Math::Min(ChunkSize, SamplesToPush - i); \
+				for (uint16_t j = 0; j < count; ++j) \
+				{ \
+					const T sample = Math::ClampSignal(InterleavedBuffer[i + j] * Gain); \
+					pcm[j] = Math::Round<int##BitsNum##_t, double>((double)sample * INT##BitsNum##_MAX); \
+				} \
+				m_TransmitFIFO.Push(reinterpret_cast<const uint8_t*>(pcm), count * sizeof(int##BitsNum##_t)); \
 			} \
 			break; \
 		}
