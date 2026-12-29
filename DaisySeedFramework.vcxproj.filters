@@ -234,5 +234,8 @@
     <ClInclude Include="Include\DaisySeedFramework\DaisyTimerPWM.h">
       <Filter>Include\DaisySeedFramework</Filter>
     </ClInclude>
+    <ClInclude Include="Include\DaisySeedFramework\TestFramework.h">
+      <Filter>Include\DaisySeedFramework</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

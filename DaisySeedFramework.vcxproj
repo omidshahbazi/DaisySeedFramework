@@ -160,6 +160,7 @@
     <ClInclude Include="Include\DaisySeedFramework\StaticVector.h" />
     <ClInclude Include="Include\DaisySeedFramework\ChunkDataAssembler.h" />
     <ClInclude Include="Include\DaisySeedFramework\StringUtils.h" />
+    <ClInclude Include="Include\DaisySeedFramework\TestFramework.h" />
     <ClInclude Include="Include\DaisySeedFramework\USB\DaisyUSB.h" />
     <ClInclude Include="Include\DaisySeedFramework\USB\DaisyUSBHost.h" />
     <ClInclude Include="Include\DaisySeedFramework\USB\DaisyUSBInterfaceCommon.h" />

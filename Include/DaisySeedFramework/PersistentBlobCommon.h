@@ -10,12 +10,25 @@ class PersistentBlobBase
 	template <typename T>
 	friend class WindowsPersistentBlob;
 
+public:
+	static void Reset(void)
+	{
+		GetOffset() = QSPI_USER_DATA_START_ADDRESS;
+	}
+
 private:
+	static uint32_t& GetOffset(void)
+	{
+		static uint32_t offset = QSPI_USER_DATA_START_ADDRESS;
+
+		return offset;
+	}
+
 	static uint32_t GetAndIncrementOffset(uint16_t Size)
 	{
 		const uint32_t SECTOR_SIZE = QSPI_MIN_ERASE_SIZE;
 
-		static uint32_t offset = QSPI_USER_DATA_START_ADDRESS;
+		uint32_t& offset = GetOffset();
 
 		uint32_t current = offset;
 

@@ -7,6 +7,54 @@
 #include <filesystem>
 #include <string>
 
+class WindowsPersistentBlobBase
+{
+public:
+	static const std::filesystem::path& GetRootPath(void)
+	{
+		return GetRoot();
+	}
+
+	static void SetRoot(const std::filesystem::path& Path)
+	{
+		GetRoot() = Path;
+
+		CreateIfNeeded();
+	}
+
+	static void SetRootToLocal(const std::filesystem::path& Tail = "")
+	{
+		std::filesystem::path root = std::filesystem::current_path();
+		root /= Tail;
+
+		SetRoot(root);
+	}
+
+	static void SetRootToLocalAppData(const std::filesystem::path& Tail = "")
+	{
+		std::filesystem::path root = std::getenv("LocalAppData");
+		root /= Tail;
+
+		SetRoot(root);
+	}
+
+private:
+	static std::filesystem::path& GetRoot(void)
+	{
+		static std::filesystem::path m_Root = std::filesystem::current_path();
+
+		return m_Root;
+	}
+
+	static void CreateIfNeeded(void)
+	{
+		const std::filesystem::path& root = GetRoot();
+
+		if (!std::filesystem::exists(root))
+			std::filesystem::create_directory(root);
+	}
+};
+
 template <typename T>
 class WindowsPersistentBlob
 {
@@ -21,13 +69,9 @@ public:
 
 		m_DefaultData = DefaultData;
 
-		m_FilePath = std::getenv("LocalAppData");
-		m_FilePath /= "Persistent";
-
-		if (!std::filesystem::exists(m_FilePath))
-			std::filesystem::create_directory(m_FilePath);
-
+		m_FilePath = WindowsPersistentBlobBase::GetRootPath();
 		m_FilePath /= (std::to_string(PersistentBlobBase::GetAndIncrementOffset(sizeof(T))) + ".bin");
+
 		m_IsInitialized = true;
 
 		std::ifstream file(m_FilePath, std::ios::binary | std::ios::ate);
