@@ -557,7 +557,9 @@ Point LCDCanvas::GetCharacterDimension(char Character, const Font& Font, bool In
 
 		if (IncludeOffset)
 		{
-			fontSize.X += GlyphXOffset;
+			if (!AdvanceInsteadOfWidth)
+				fontSize.X += GlyphXOffset;
+
 			fontSize.Y += GlyphYOffset;
 		}
 	}

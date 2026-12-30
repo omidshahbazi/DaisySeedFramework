@@ -4,8 +4,8 @@
     python bitmap_generator.py --input Image.png --size 48 --bpp 4 --output Output
 
 This makes Font_calibrib_64_2BPP.h in the output folder. The header is not written again if nothing has
-changed in it, unless --force is given. A font also gets a .bmp file, to check its
-characters by eye.
+changed in it, unless --force is given. With --debug a font also gets a .bmp file, to check its characters
+by eye.
 
 Needs Pillow: python -m pip install pillow
 """
@@ -55,16 +55,17 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="folder of the new files")
     parser.add_argument("--glyphs", help="characters to take from the font (default: all of them)")
     parser.add_argument("--force", action="store_true", help="write the header even if it has not changed")
+    parser.add_argument("--debug", action="store_true", help="also save a .bmp file that shows the characters of the font")
     arguments = parser.parse_args()
 
     if arguments.input.suffix.lower() == ".ttf":
         convert_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.glyphs,
-                     arguments.force)
+                     arguments.force, arguments.debug)
     else:
         convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force)
 
 
-def convert_font(path, size, bits_per_pixel, output, characters, force):
+def convert_font(path, size, bits_per_pixel, output, characters, force, debug):
     check(size in FONT_SIZES, f"size of a font must be {FONT_SIZES[0]} to {FONT_SIZES[-1]}")
     check(bits_per_pixel in FONT_BITS_PER_PIXEL, f"bpp of a font must be one of {FONT_BITS_PER_PIXEL}")
 
@@ -98,7 +99,9 @@ def convert_font(path, size, bits_per_pixel, output, characters, force):
     save_header(output, force, name, "Font", lines, (
         f"static const Font {name} = "
         f"{{ {max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\" }};"))
-    save_preview(output / f"{name}.bmp", glyphs, bits_per_pixel)
+
+    if debug:
+        save_preview(output / f"{name}.bmp", glyphs, bits_per_pixel)
 
 
 def convert_image(path, size, bits_per_pixel, output, force):
