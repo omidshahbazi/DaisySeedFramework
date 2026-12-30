@@ -3,7 +3,8 @@
     python bitmap_generator.py --input C:/Windows/Fonts/calibrib.ttf --size 64 --bpp 2 --output Output --glyphs "Some Characters 2 Export"
     python bitmap_generator.py --input Image.png --size 48 --bpp 4 --output Output
 
-This makes Font_calibrib_64_2BPP.h in the output folder. A font also gets a .bmp file, to check its
+This makes Font_calibrib_64_2BPP.h in the output folder. The header is not written again if nothing has
+changed in it, unless --force is given. A font also gets a .bmp file, to check its
 characters by eye.
 
 Needs Pillow: python -m pip install pillow
@@ -53,15 +54,17 @@ def main():
     parser.add_argument("--bpp", type=int, default=2, help="bits per pixel, 1 or 2, images can also have 4 (default: 2)")
     parser.add_argument("--output", type=Path, required=True, help="folder of the new files")
     parser.add_argument("--glyphs", help="characters to take from the font (default: all of them)")
+    parser.add_argument("--force", action="store_true", help="write the header even if it has not changed")
     arguments = parser.parse_args()
 
     if arguments.input.suffix.lower() == ".ttf":
-        convert_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.glyphs)
+        convert_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.glyphs,
+                     arguments.force)
     else:
-        convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output)
+        convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force)
 
 
-def convert_font(path, size, bits_per_pixel, output, characters):
+def convert_font(path, size, bits_per_pixel, output, characters, force):
     check(size in FONT_SIZES, f"size of a font must be {FONT_SIZES[0]} to {FONT_SIZES[-1]}")
     check(bits_per_pixel in FONT_BITS_PER_PIXEL, f"bpp of a font must be one of {FONT_BITS_PER_PIXEL}")
 
@@ -92,13 +95,13 @@ def convert_font(path, size, bits_per_pixel, output, characters):
     name = get_variable_name("Font", path, size, bits_per_pixel)
     escaped = characters.replace("\\", "\\\\").replace('"', '\\"')
 
-    save_header(output, name, "Font", lines, (
+    save_header(output, force, name, "Font", lines, (
         f"static const Font {name} = "
         f"{{ {max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\" }};"))
     save_preview(output / f"{name}.bmp", glyphs, bits_per_pixel)
 
 
-def convert_image(path, size, bits_per_pixel, output):
+def convert_image(path, size, bits_per_pixel, output, force):
     check(1 <= size <= MAX_BYTE, f"size of an image must be 1 to {MAX_BYTE}")
     check(bits_per_pixel in IMAGE_BITS_PER_PIXEL, f"bpp of an image must be one of {IMAGE_BITS_PER_PIXEL}")
 
@@ -117,7 +120,7 @@ def convert_image(path, size, bits_per_pixel, output):
 
     name = get_variable_name("Bitmap", path, size, bits_per_pixel)
 
-    save_header(output, name, "Bitmap", lines, (
+    save_header(output, force, name, "Bitmap", lines, (
         f"static const Bitmap {name} = {{ {image.width}, {image.height}, {name}_DATA, {bits_per_pixel} }};"))
 
 
@@ -218,7 +221,7 @@ def format_elements(elements):
     return "\t" + " ".join(f"0x{element:016X}," for element in elements)
 
 
-def save_header(folder, name, type_name, lines, definition):
+def save_header(folder, force, name, type_name, lines, definition):
     guard = f"{name.upper()}_H"
     path = folder / f"{name}.h"
 
@@ -238,6 +241,10 @@ def save_header(folder, name, type_name, lines, definition):
         "",
         "#endif",
         ""])
+
+    if not force and path.exists() and path.read_text(encoding="utf-8", errors="replace") == code:
+        print(f"Not changed {path}")
+        return
 
     folder.mkdir(parents=True, exist_ok=True)
     path.write_text(code, encoding="utf-8")
