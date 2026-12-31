@@ -1,27 +1,43 @@
-"""Converts a font or an image to the C++ header that LCDCanvas draws.
+"""Converts a font, an image or a list of SVG icons to the C++ header that LCDCanvas draws.
 
     python bitmap_generator.py --input C:/Windows/Fonts/calibrib.ttf --size 64 --bpp 2 --output Output --glyphs "Some Characters 2 Export"
     python bitmap_generator.py --input Image.png --size 48 --bpp 4 --output Output
+    python bitmap_generator.py --input Icons.json --size 48 --bpp 2 --output Output
 
-This makes Font_calibrib_64_2BPP.h in the output folder. The header is not written again if nothing has
-changed in it, unless --force is given. With --debug a font also gets a .bmp file, to check its characters
-by eye.
+This makes calibrib_64_2BPP.h in the output folder. The header is not written again if nothing has
+changed in it, unless --force is given. With --debug a font or a list of icons also gets a .bmp file, to
+check its characters by eye.
 
-Needs Pillow: python -m pip install pillow
+A list of icons becomes a font, the .json file has the character of each icon:
+
+    {
+        "a": { "file": "Pedal.svg", "layer": "Background" },
+        "b": { "file": "Pedal.svg", "layer": "Main" },
+        "c": { "file": "Record.svg", "height": 0.5 }
+    }
+
+The files are next to the .json file. Without a layer the whole drawing is used. The height is for the page
+of the drawing, 1 is as tall as the font. The colors don't matter, only the shape is taken.
+
+The libraries that it needs are in requirements.txt
 """
 
 import argparse
+import io
+import json
 import math
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 
+import resvg_py
 from PIL import Image, ImageDraw, ImageFont
 
 ELEMENT_BITS = 64  # Font::DataType and Bitmap::DataType are uint64_t
 MAX_BYTE = 255
 
-FONT_SIZES = range(8, 65)
-FONT_BITS_PER_PIXEL = (1, 2)
+SIZES = range(8, 65)
+BITS_PER_PIXEL = (1, 2)
 IMAGE_BITS_PER_PIXEL = (1, 2, 4)
 
 SMOOTHING = 16  # Glyphs are drawn this many times bigger and then averaged
@@ -32,6 +48,9 @@ MISSING_CHARACTER = "\uFFFF"  # Never in a font, so it is drawn as the missing c
 
 # How LCDCanvas reads the 2 bits of a pixel, from empty to full
 LEVELS = (0b00, 0b10, 0b11, 0b01)
+
+SVG = "{http://www.w3.org/2000/svg}"
+LAYER_NAME = "{http://www.inkscape.org/namespaces/inkscape}label"
 
 PREVIEW_COLUMN_COUNT = 16
 PREVIEW_SPACING = 2  # Between the boxes of two characters
@@ -48,8 +67,8 @@ class Glyph:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Converts a font or an image to C++ data")
-    parser.add_argument("--input", type=Path, required=True, help="a .ttf font or an image")
+    parser = argparse.ArgumentParser(description="Converts a font, an image or a list of SVG icons to C++ data")
+    parser.add_argument("--input", type=Path, required=True, help="a .ttf font, an image or a .json list of icons")
     parser.add_argument("--size", type=int, required=True, help="height in pixels")
     parser.add_argument("--bpp", type=int, default=2, help="bits per pixel, 1 or 2, images can also have 4 (default: 2)")
     parser.add_argument("--output", type=Path, required=True, help="folder of the new files")
@@ -61,20 +80,44 @@ def main():
     if arguments.input.suffix.lower() == ".ttf":
         convert_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.glyphs,
                      arguments.force, arguments.debug)
+    elif arguments.input.suffix.lower() == ".json":
+        convert_icons(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force, arguments.debug)
     else:
         convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force)
 
 
 def convert_font(path, size, bits_per_pixel, output, characters, force, debug):
-    check(size in FONT_SIZES, f"size of a font must be {FONT_SIZES[0]} to {FONT_SIZES[-1]}")
-    check(bits_per_pixel in FONT_BITS_PER_PIXEL, f"bpp of a font must be one of {FONT_BITS_PER_PIXEL}")
+    check_font(size, bits_per_pixel)
 
     renderer = GlyphRenderer(path, size)
     characters = characters or renderer.get_characters()
     check(characters, "the font has no character that the device can draw")
 
-    pitch = count_elements(size, bits_per_pixel)  # LCDCanvas finds the rows from the height of the font
     glyphs = [renderer.render(character) for character in characters]
+    save_font(path, size, bits_per_pixel, output, characters, glyphs, force, debug)
+
+
+def convert_icons(path, size, bits_per_pixel, output, force, debug):
+    check_font(size, bits_per_pixel)
+
+    icons = json.loads(path.read_text(encoding="utf-8"))
+    check(icons, "the list has no icon")
+
+    for character in icons:
+        check(character in DEVICE_CHARACTERS, f"'{character}' is not a character that the device can draw")
+        check("file" in icons[character], f"'{character}' has no file")
+
+    glyphs = [render_icon(path.parent, icon, size) for icon in icons.values()]
+    save_font(path, size, bits_per_pixel, output, "".join(icons), glyphs, force, debug)
+
+
+def check_font(size, bits_per_pixel):
+    check(size in SIZES, f"size of a font must be {SIZES[0]} to {SIZES[-1]}")
+    check(bits_per_pixel in BITS_PER_PIXEL, f"bpp of a font must be one of {BITS_PER_PIXEL}")
+
+
+def save_font(path, size, bits_per_pixel, output, characters, glyphs, force, debug):
+    pitch = count_elements(size, bits_per_pixel)  # LCDCanvas finds the rows from the height of the font
     max_width = 0
     lines = []
 
@@ -93,12 +136,11 @@ def convert_font(path, size, bits_per_pixel, output, characters, force, debug):
             f"{format_elements(elements)} // [{ord(character)} '{character}'] Advance [{glyph.advance}] "
             f"Offset [{glyph.x_offset}, {glyph.y_offset}] Dimensions [{width}, {height}]")
 
-    name = get_variable_name("Font", path, size, bits_per_pixel)
+    name = get_name(path, size, bits_per_pixel)
     escaped = characters.replace("\\", "\\\\").replace('"', '\\"')
 
-    save_header(output, force, name, "Font", lines, (
-        f"static const Font {name} = "
-        f"{{ {max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\" }};"))
+    save_header(output, force, name, "Font", lines,
+                f"{max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\"")
 
     if debug:
         save_preview(output / f"{name}.bmp", glyphs, bits_per_pixel)
@@ -121,10 +163,10 @@ def convert_image(path, size, bits_per_pixel, output, force):
         row = [to_image_value(image.getpixel((x, y)), bits_per_pixel) for x in range(image.width)]
         lines.append(format_elements(pack_row(row, bits_per_pixel, pitch)))
 
-    name = get_variable_name("Bitmap", path, size, bits_per_pixel)
+    name = get_name(path, size, bits_per_pixel)
 
-    save_header(output, force, name, "Bitmap", lines, (
-        f"static const Bitmap {name} = {{ {image.width}, {image.height}, {name}_DATA, {bits_per_pixel} }};"))
+    save_header(output, force, name, "Bitmap", lines,
+                f"{image.width}, {image.height}, {name}_DATA, {bits_per_pixel}")
 
 
 class GlyphRenderer:
@@ -174,6 +216,64 @@ class GlyphRenderer:
         return Glyph(advance, x, self._size + y, image.crop((0, 0, width, min(height, self._size))))
 
 
+def render_icon(folder, icon, size):
+    file = folder / icon["file"]
+    drawing = read_drawing(file, icon.get("layer"))
+    x, y, page_width, page_height = map(float, drawing.get("viewBox").split())
+
+    height = icon.get("height", 1) * size
+    width = height * page_width / page_height
+    check(height > 0, f"{file.name}: height must be more than 0")
+
+    # The page gets a bit bigger to fill whole pixels, the shape keeps its size
+    pixel_width = math.ceil(width)
+    pixel_height = math.ceil(height)
+    scale = page_height / height
+    drawing.set("viewBox", f"{x} {y} {pixel_width * scale} {pixel_height * scale}")
+
+    # Drawn bigger and then averaged, like the glyphs
+    drawing.set("width", str(pixel_width * SMOOTHING))
+    drawing.set("height", str(pixel_height * SMOOTHING))
+
+    data = resvg_py.svg_to_bytes(svg_string=ElementTree.tostring(drawing, encoding="unicode"), skip_system_fonts=True)
+    page = Image.open(io.BytesIO(bytes(data))).convert("RGBA").getchannel("A").reduce(SMOOTHING)
+
+    box = page.getbbox()
+    check(box, f"{file.name}: layer {icon.get('layer')} is empty")
+
+    image = page.crop(box)
+    check(image.height <= size, f"{file.name}: the shape is taller than the size")
+
+    return Glyph(min(pixel_width, MAX_BYTE), box[0], box[1], image)
+
+
+def read_drawing(path, layer_name):
+    """The drawing as a plain shape: only the given layer, no photo to draw over and nothing transparent."""
+    drawing = ElementTree.parse(path).getroot()
+    check(drawing.get("viewBox"), f"{path.name} has no viewBox")
+
+    if layer_name is not None:
+        layers = [element for element in drawing.findall(f"{SVG}g") if element.get(LAYER_NAME)]
+        names = [layer.get(LAYER_NAME) for layer in layers]
+        check(layer_name in names, f"{path.name} has no layer {layer_name}, only {names}")
+
+        for layer in layers:
+            if layer.get(LAYER_NAME) == layer_name:
+                layer.set("style", "display:inline")  # The layer can be hidden in the editor
+            else:
+                drawing.remove(layer)
+
+    for element in list(drawing.iter()):
+        for photo in element.findall(f"{SVG}image"):
+            element.remove(photo)
+
+        element.attrib.pop("opacity", None)
+        styles = element.get("style", "").split(";")
+        element.set("style", ";".join(style for style in styles if style.split(":")[0].strip() != "opacity"))
+
+    return drawing
+
+
 def to_level(value, bits_per_pixel):
     if bits_per_pixel == 1:
         return int(value >= 128)
@@ -214,17 +314,19 @@ def pack_row(values, bits_per_pixel, pitch):
     return [(row >> (index * ELEMENT_BITS)) & (2 ** ELEMENT_BITS - 1) for index in range(pitch)]
 
 
-def get_variable_name(type_name, path, size, bits_per_pixel):
+def get_name(path, size, bits_per_pixel):
+    """The name of both the file and the C++ variable."""
     name = path.stem.replace(" ", "").replace("-", "_")
+    check(name.isidentifier(), f"{path.name}: C++ can't have a variable with this name")
 
-    return f"{type_name}_{name}_{size}_{bits_per_pixel}BPP"
+    return f"{name}_{size}_{bits_per_pixel}BPP"
 
 
 def format_elements(elements):
     return "\t" + " ".join(f"0x{element:016X}," for element in elements)
 
 
-def save_header(folder, force, name, type_name, lines, definition):
+def save_header(folder, force, name, type_name, lines, values):
     guard = f"{name.upper()}_H"
     path = folder / f"{name}.h"
 
@@ -240,7 +342,7 @@ def save_header(folder, force, name, type_name, lines, definition):
         *lines,
         "};",
         "",
-        definition,
+        f"static const {type_name} {name} = {{ {values} }};",
         "",
         "#endif",
         ""])

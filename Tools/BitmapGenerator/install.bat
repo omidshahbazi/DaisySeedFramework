@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-rem Installs Python and the library that bitmap_generator.py needs
+rem Installs Python and the libraries that bitmap_generator.py needs
 
 call :FindPython
 if not defined PYTHON (
@@ -14,11 +14,11 @@ if not defined PYTHON (
 	goto Failed
 )
 
-echo Installing Pillow...
-%PYTHON% -m pip install "pillow>=10.1" || goto Failed
+echo Installing the libraries...
+%PYTHON% -m pip install -r "%~dp0requirements.txt" || goto Failed
 
 echo.
-%PYTHON% -c "import PIL; print('Pillow', PIL.__version__)" || goto Failed
+%PYTHON% -c "import PIL, resvg_py; print('Pillow', PIL.__version__, '- resvg-py', resvg_py.__version__)" || goto Failed
 
 echo Installation is complete.
 pause
