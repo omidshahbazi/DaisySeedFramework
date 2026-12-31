@@ -484,15 +484,15 @@ Point LCDCanvas::MeasureStringDimension(NotNull<cstr> String, uint16_t Length, c
 	return totalDimensions;
 }
 
-void LCDCanvas::DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color Color, float Scale)
+void LCDCanvas::DrawBitmapLayer(int16_t X, int16_t Y, const Bitmap& Bitmap, co_uint8_t<0, Bitmap::MaxLayerCount> LayerIndex, Color Color, float Scale)
 {
 	const uint8_t CHANNEL_VALUES[] = { 0, 255, 85, 170 };
 
 	const uint8_t BitsInDataType = sizeof(Bitmap::DataType) * 8;
 	const uint8_t Pitch = Math::Max(1, Math::Ceil(((float)Bitmap.Width * Bitmap.BitsPerPixel) / BitsInDataType));
+	const Bitmap::DataType* const LayerData = Bitmap.Data + (LayerIndex * Pitch * Bitmap.Height);
 
-	const uint8_t BitsPerValue = Math::Min(2, Bitmap.BitsPerPixel);
-	const uint8_t Mask = (1 << BitsPerValue) - 1;
+	const uint8_t Mask = (1 << Bitmap.BitsPerPixel) - 1;
 	const uint16_t TargetWidth = Bitmap.Width * Scale;
 	const uint16_t TargetHeight = Bitmap.Height * Scale;
 
@@ -503,7 +503,7 @@ void LCDCanvas::DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color Col
 			uint8_t y = ty / Scale;
 
 			uint8_t dataOffset = (x * Bitmap.BitsPerPixel) / BitsInDataType;
-			Font::DataType data = Bitmap.Data[dataOffset + (y * Pitch)];
+			Bitmap::DataType data = LayerData[dataOffset + (y * Pitch)];
 
 			uint8_t bitIndex = (x * Bitmap.BitsPerPixel) % BitsInDataType;
 			uint8_t value = CHANNEL_VALUES[(data >> bitIndex) & Mask];
@@ -511,16 +511,7 @@ void LCDCanvas::DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color Col
 				continue;
 
 			::Color color = Color;
-
 			color.A = Color::CombineValues(value, color.A);
-
-			if (Bitmap.BitsPerPixel == 4)
-			{
-				bitIndex += BitsPerValue;
-				value = CHANNEL_VALUES[(data >> bitIndex) & Mask];
-
-				color *= value;
-			}
 
 			DrawPixel(X + tx, Y + ty, color);
 		}

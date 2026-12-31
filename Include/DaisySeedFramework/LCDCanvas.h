@@ -70,7 +70,18 @@ public:
 
 	Point MeasureStringDimension(NotNull<cstr> String, uint16_t Length, const Font& Font);
 
-	void DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color Color, float Scale = 1);
+	void DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color Color, float Scale = 1)
+	{
+		DrawBitmap(X, Y, Bitmap, Color, Color, Scale);
+	}
+
+	void DrawBitmap(int16_t X, int16_t Y, const Bitmap& Bitmap, Color BackColor, Color ForeColor, float Scale = 1)
+	{
+		for (uint8_t i = 0; i < Bitmap.LayerCount; ++i)
+			DrawBitmapLayer(X, Y, Bitmap, i, i == Bitmap.LayerCount - 1 ? ForeColor : BackColor, Scale);
+	}
+
+	void DrawBitmapLayer(int16_t X, int16_t Y, const Bitmap& Bitmap, co_uint8_t<0, Bitmap::MaxLayerCount> LayerIndex, Color Color, float Scale = 1);
 
 	void DrawFontBitmap(int16_t X, int16_t Y, uint8_t ID, const Font& Font, Color Color, bool IgnoreOffsets = true)
 	{
@@ -150,6 +161,11 @@ public:
 	void DrawBitmap(Point Position, const Bitmap& Bitmap, Color Color, float Scale = 1)
 	{
 		DrawBitmap(Position.X, Position.Y, Bitmap, Color, Scale);
+	}
+
+	void DrawBitmap(Point Position, const Bitmap& Bitmap, Color BackColor, Color ForeColor, float Scale = 1)
+	{
+		DrawBitmap(Position.X, Position.Y, Bitmap, BackColor, ForeColor, Scale);
 	}
 
 	void DrawFontBitmap(Point Position, uint8_t ID, const Font& Font, Color Color, bool IgnoreOffsets = true)
