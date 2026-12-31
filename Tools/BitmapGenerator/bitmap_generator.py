@@ -1,12 +1,12 @@
 """Converts a font, an image or a list of SVG icons to the C++ header that LCDCanvas draws.
 
     python bitmap_generator.py --input C:/Windows/Fonts/calibrib.ttf --size 64 --bpp 2 --output Output --glyphs "Some Characters 2 Export"
-    python bitmap_generator.py --input Image.png --size 48 --bpp 4 --output Output
+    python bitmap_generator.py --input Image.png --size 48 --bpp 2 --output Output
     python bitmap_generator.py --input Icons.json --size 48 --bpp 2 --output Output
+    python bitmap_generator.py --input Icons.json --size 48 --bpp 2 --output Output --type bitmap
 
 This makes calibrib_64_2BPP.h in the output folder. The header is not written again if nothing has
-changed in it, unless --force is given. With --debug a font or a list of icons also gets a .bmp file, to
-check its characters by eye.
+changed in it, unless --force is given. With --debug there is also a .bmp file, to check the result by eye.
 
 A list of icons becomes a font, the .json file has the character of each icon:
 
@@ -16,8 +16,25 @@ A list of icons becomes a font, the .json file has the character of each icon:
         "c": { "file": "Record.svg", "height": 0.5 }
     }
 
-The files are next to the .json file. Without a layer the whole drawing is used. The height is for the page
-of the drawing, 1 is as tall as the font. The colors don't matter, only the shape is taken.
+With --type bitmap each icon becomes a bitmap instead, all of them in one header. A bitmap has the name of its
+file, like Pedal_48_2BPP, so there are no characters and a file can be in the list only once:
+
+    [
+        { "file": "Pedal.svg", "layers": ["Background", "Main"] },
+        { "file": "Record.svg", "height": 0.5 }
+    ]
+
+At its end the header has an array of all the bitmaps, an enum class with the names of the files, and a function
+that gives the bitmap of an enum value: Get_Icons_48_2BPP(Icons_48_2BPP::Pedal).
+
+The files are next to the .json file. "layer" is one layer, "layers" are more of them from back to front, and
+without them the whole drawing is used, also its hidden layers. The height is for the page of the drawing, 1 is
+as tall as the size.
+
+A bitmap keeps each of its "layers" as a separate shape, so each can be drawn with its own color. Anything else is
+one shape. The colors of the drawing don't matter, only the shapes are taken.
+
+With --create-defaults it only makes an example of each kind of .json file, next to this script.
 
 The libraries that it needs are in requirements.txt
 """
@@ -26,6 +43,7 @@ import argparse
 import io
 import json
 import math
+import sys
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +56,6 @@ MAX_BYTE = 255
 
 SIZES = range(8, 65)
 BITS_PER_PIXEL = (1, 2)
-IMAGE_BITS_PER_PIXEL = (1, 2, 4)
 
 SMOOTHING = 16  # Glyphs are drawn this many times bigger and then averaged
 METRICS_SIZE = 2048
@@ -52,8 +69,27 @@ LEVELS = (0b00, 0b10, 0b11, 0b01)
 SVG = "{http://www.w3.org/2000/svg}"
 LAYER_NAME = "{http://www.inkscape.org/namespaces/inkscape}label"
 
+# Every way to write an icon, for --create-defaults
+EXAMPLES = {
+    "FontExample.json": """{
+	"a": { "file": "Pedal.svg", "layer": "Background" },
+	"b": { "file": "Pedal.svg", "layer": "Main" },
+	"c": { "file": "Amp.svg", "layers": ["Background", "Main"] },
+	"d": { "file": "Record.svg" },
+	"e": { "file": "Play.svg", "height": 0.5 }
+}
+""",
+    "BitmapExample.json": """[
+	{ "file": "Pedal.svg", "layers": ["Background", "Main"] },
+	{ "file": "Amp.svg", "layer": "Main" },
+	{ "file": "Record.svg" },
+	{ "file": "Play.svg", "height": 0.5 }
+]
+"""}
+
 PREVIEW_COLUMN_COUNT = 16
-PREVIEW_SPACING = 2  # Between the boxes of two characters
+PREVIEW_SPACING = 2  # Between two boxes
+BACK_BRIGHTNESS = 100  # Of the layer at the back, the one at the front has 255
 SHAPE_COLOR = (255, 105, 180)
 ADVANCE_COLOR = (255, 255, 0)
 
@@ -67,23 +103,48 @@ class Glyph:
 
 
 def main():
+    needed = "--create-defaults" not in sys.argv
+
     parser = argparse.ArgumentParser(description="Converts a font, an image or a list of SVG icons to C++ data")
-    parser.add_argument("--input", type=Path, required=True, help="a .ttf font, an image or a .json list of icons")
-    parser.add_argument("--size", type=int, required=True, help="height in pixels")
-    parser.add_argument("--bpp", type=int, default=2, help="bits per pixel, 1 or 2, images can also have 4 (default: 2)")
-    parser.add_argument("--output", type=Path, required=True, help="folder of the new files")
+    parser.add_argument("--input", type=Path, required=needed, help="a .ttf font, an image or a .json list of icons")
+    parser.add_argument("--size", type=int, required=needed, help="height in pixels")
+    parser.add_argument("--bpp", type=int, default=2, help="bits per pixel of each layer, 1 or 2 (default: 2)")
+    parser.add_argument("--output", type=Path, required=needed, help="folder of the new files")
+    parser.add_argument("--type", choices=("font", "bitmap"), default="font", help="what a list of icons becomes (default: font)")
     parser.add_argument("--glyphs", help="characters to take from the font (default: all of them)")
-    parser.add_argument("--force", action="store_true", help="write the header even if it has not changed")
-    parser.add_argument("--debug", action="store_true", help="also save a .bmp file that shows the characters of the font")
+    parser.add_argument("--force", action="store_true", help="write the files even if they are already there")
+    parser.add_argument("--debug", action="store_true", help="also save a .bmp file that shows the result")
+    parser.add_argument("--create-defaults", action="store_true", help="only make an example of each kind of .json file")
     arguments = parser.parse_args()
+
+    if arguments.create_defaults:
+        create_examples(arguments.force)
+        return
 
     if arguments.input.suffix.lower() == ".ttf":
         convert_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.glyphs,
                      arguments.force, arguments.debug)
+    elif arguments.input.suffix.lower() == ".json" and arguments.type == "bitmap":
+        convert_icons_to_bitmaps(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force,
+                                 arguments.debug)
     elif arguments.input.suffix.lower() == ".json":
-        convert_icons(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force, arguments.debug)
+        convert_icons_to_font(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force,
+                              arguments.debug)
     else:
-        convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force)
+        convert_image(arguments.input, arguments.size, arguments.bpp, arguments.output, arguments.force,
+                      arguments.debug)
+
+
+def create_examples(force):
+    for name, text in EXAMPLES.items():
+        path = Path(__file__).resolve().parent / name
+
+        if path.exists() and not force:
+            print(f"Already there {path}")
+            continue
+
+        path.write_text(text, encoding="utf-8")
+        print(f"Saved {path}")
 
 
 def convert_font(path, size, bits_per_pixel, output, characters, force, debug):
@@ -97,18 +158,75 @@ def convert_font(path, size, bits_per_pixel, output, characters, force, debug):
     save_font(path, size, bits_per_pixel, output, characters, glyphs, force, debug)
 
 
-def convert_icons(path, size, bits_per_pixel, output, force, debug):
+def convert_icons_to_font(path, size, bits_per_pixel, output, force, debug):
     check_font(size, bits_per_pixel)
 
     icons = json.loads(path.read_text(encoding="utf-8"))
+    check(isinstance(icons, dict), "the icons of a font must be in { }, each with its character")
+    check_icons(icons.values())
+    glyphs = []
+
+    for character, icon in icons.items():
+        check(character in DEVICE_CHARACTERS, f"'{character}' is not a character that the device can draw")
+
+        page = render_icon(path.parent, icon, size, get_layer_names(icon))
+        box = page.getbbox()
+        image = page.crop(box)
+        check(image.height <= size, f"{icon['file']}: the shape is taller than the size")
+
+        glyphs.append(Glyph(min(page.width, MAX_BYTE), box[0], box[1], image))
+
+    save_font(path, size, bits_per_pixel, output, "".join(icons), glyphs, force, debug)
+
+
+def convert_icons_to_bitmaps(path, size, bits_per_pixel, output, force, debug):
+    check_image(size, bits_per_pixel)
+
+    icons = json.loads(path.read_text(encoding="utf-8"))
+    check(isinstance(icons, list), "the icons of bitmaps must be in [ ], without characters")
+    check_icons(icons)
+    header_name = get_name(path, size, bits_per_pixel)
+    bitmaps = {}
+    previews = []
+
+    for icon in icons:
+        file = Path(icon["file"])
+        name = get_name(file, size, bits_per_pixel)
+        check(name not in bitmaps, f"{file.name} is in the list more than once, use \"layers\" for a bitmap of its layers")
+
+        # Without "layers" there is only one shape
+        names_of_layers = [[layer] for layer in icon["layers"]] if "layers" in icon else [get_layer_names(icon)]
+        pages = [render_icon(path.parent, icon, size, names) for names in names_of_layers]
+
+        # The layers keep their places on each other, so all of them have the same area
+        boxes = [page.getbbox() for page in pages]
+        left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
+        right, bottom = max(box[2] for box in boxes), max(box[3] for box in boxes)
+        layers = [page.crop((left, top, right, bottom)) for page in pages]
+
+        bitmaps[name] = pack_bitmap(name, layers, bits_per_pixel)
+        previews.append(layers)
+
+    check(header_name not in bitmaps, f"{path.name} can't have the same name as one of its icons")
+
+    save_header(output, force, header_name, "Bitmap", bitmaps, [get_identifier(Path(icon["file"])) for icon in icons])
+
+    if debug:
+        save_bitmap_preview(output / f"{header_name}.bmp", previews, bits_per_pixel)
+
+
+def check_icons(icons):
     check(icons, "the list has no icon")
 
-    for character in icons:
-        check(character in DEVICE_CHARACTERS, f"'{character}' is not a character that the device can draw")
-        check("file" in icons[character], f"'{character}' has no file")
+    for icon in icons:
+        check("file" in icon, f"{icon} has no file")
+        check(not ("layer" in icon and "layers" in icon), f"{icon['file']} has both layer and layers")
+        check(icon.get("layers", True), f"{icon['file']}: layers is empty")
 
-    glyphs = [render_icon(path.parent, icon, size) for icon in icons.values()]
-    save_font(path, size, bits_per_pixel, output, "".join(icons), glyphs, force, debug)
+
+def get_layer_names(icon):
+    """An empty list is for the whole drawing."""
+    return icon.get("layers") or ([icon["layer"]] if "layer" in icon else [])
 
 
 def check_font(size, bits_per_pixel):
@@ -139,34 +257,46 @@ def save_font(path, size, bits_per_pixel, output, characters, glyphs, force, deb
     name = get_name(path, size, bits_per_pixel)
     escaped = characters.replace("\\", "\\\\").replace('"', '\\"')
 
-    save_header(output, force, name, "Font", lines,
-                f"{max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\"")
+    save_header(output, force, name, "Font", {name: (
+        lines, f"{max_width}, {size}, {name}_DATA, 1, {bits_per_pixel}, true, \"{escaped}\"")})
 
     if debug:
         save_preview(output / f"{name}.bmp", glyphs, bits_per_pixel)
 
 
-def convert_image(path, size, bits_per_pixel, output, force):
-    check(1 <= size <= MAX_BYTE, f"size of an image must be 1 to {MAX_BYTE}")
-    check(bits_per_pixel in IMAGE_BITS_PER_PIXEL, f"bpp of an image must be one of {IMAGE_BITS_PER_PIXEL}")
+def convert_image(path, size, bits_per_pixel, output, force, debug):
+    check_image(size, bits_per_pixel)
 
     image = Image.open(path).convert("RGBA")
     if image.height != size:
         image = image.resize((max(1, image.width * size // image.height), size))
 
-    check(image.width <= MAX_BYTE, f"the image is {image.width} pixels wide, at most {MAX_BYTE} is possible")
+    layers = [image.getchannel("A")]
+    name = get_name(path, size, bits_per_pixel)
+    save_header(output, force, name, "Bitmap", {name: pack_bitmap(name, layers, bits_per_pixel)})
 
-    pitch = count_elements(image.width, bits_per_pixel)
+    if debug:
+        save_bitmap_preview(output / f"{name}.bmp", [layers], bits_per_pixel)
+
+
+def check_image(size, bits_per_pixel):
+    check(1 <= size <= MAX_BYTE, f"size of an image must be 1 to {MAX_BYTE}")
+    check(bits_per_pixel in BITS_PER_PIXEL, f"bpp of a bitmap must be one of {BITS_PER_PIXEL}, it is for each layer")
+
+
+def pack_bitmap(name, layers, bits_per_pixel):
+    width, height = layers[0].size
+    check(max(width, height) <= MAX_BYTE, f"{name} is {width}x{height} pixels, at most {MAX_BYTE} is possible")
+
+    pitch = count_elements(width, bits_per_pixel)
     lines = []
 
-    for y in range(image.height):
-        row = [to_image_value(image.getpixel((x, y)), bits_per_pixel) for x in range(image.width)]
-        lines.append(format_elements(pack_row(row, bits_per_pixel, pitch)))
+    for layer in layers:
+        for y in range(height):
+            row = [to_level(layer.getpixel((x, y)), bits_per_pixel) for x in range(width)]
+            lines.append(format_elements(pack_row(row, bits_per_pixel, pitch)))
 
-    name = get_name(path, size, bits_per_pixel)
-
-    save_header(output, force, name, "Bitmap", lines,
-                f"{image.width}, {image.height}, {name}_DATA, {bits_per_pixel}")
+    return lines, f"{width}, {height}, {name}_DATA, {len(layers)}, {bits_per_pixel}"
 
 
 class GlyphRenderer:
@@ -216,9 +346,10 @@ class GlyphRenderer:
         return Glyph(advance, x, self._size + y, image.crop((0, 0, width, min(height, self._size))))
 
 
-def render_icon(folder, icon, size):
+def render_icon(folder, icon, size, layer_names):
+    """The shape of the given layers together, on the page of the drawing."""
     file = folder / icon["file"]
-    drawing = read_drawing(file, icon.get("layer"))
+    drawing = read_drawing(file, layer_names)
     x, y, page_width, page_height = map(float, drawing.get("viewBox").split())
 
     height = icon.get("height", 1) * size
@@ -237,41 +368,48 @@ def render_icon(folder, icon, size):
 
     data = resvg_py.svg_to_bytes(svg_string=ElementTree.tostring(drawing, encoding="unicode"), skip_system_fonts=True)
     page = Image.open(io.BytesIO(bytes(data))).convert("RGBA").getchannel("A").reduce(SMOOTHING)
+    check(page.getbbox(), f"{file.name}: {layer_names or 'the drawing'} is empty")
 
-    box = page.getbbox()
-    check(box, f"{file.name}: layer {icon.get('layer')} is empty")
-
-    image = page.crop(box)
-    check(image.height <= size, f"{file.name}: the shape is taller than the size")
-
-    return Glyph(min(pixel_width, MAX_BYTE), box[0], box[1], image)
+    return page
 
 
-def read_drawing(path, layer_name):
-    """The drawing as a plain shape: only the given layer, no photo to draw over and nothing transparent."""
+def read_drawing(path, layer_names):
+    """Only the given layers, or all of them. There is no photo to draw over and nothing transparent."""
     drawing = ElementTree.parse(path).getroot()
     check(drawing.get("viewBox"), f"{path.name} has no viewBox")
-
-    if layer_name is not None:
-        layers = [element for element in drawing.findall(f"{SVG}g") if element.get(LAYER_NAME)]
-        names = [layer.get(LAYER_NAME) for layer in layers]
-        check(layer_name in names, f"{path.name} has no layer {layer_name}, only {names}")
-
-        for layer in layers:
-            if layer.get(LAYER_NAME) == layer_name:
-                layer.set("style", "display:inline")  # The layer can be hidden in the editor
-            else:
-                drawing.remove(layer)
 
     for element in list(drawing.iter()):
         for photo in element.findall(f"{SVG}image"):
             element.remove(photo)
 
         element.attrib.pop("opacity", None)
-        styles = element.get("style", "").split(";")
-        element.set("style", ";".join(style for style in styles if style.split(":")[0].strip() != "opacity"))
+        set_styles(element, {name: value for name, value in get_styles(element).items() if name != "opacity"})
+
+    layers = {element.get(LAYER_NAME): element for element in drawing.findall(f"{SVG}g") if element.get(LAYER_NAME)}
+    for layer in layers.values():
+        layer.attrib.pop("display", None)
+        set_styles(layer, {**get_styles(layer), "display": "inline"})  # The layer can be hidden in the editor
+
+    if layer_names:
+        for layer in layers.values():
+            drawing.remove(layer)
+
+        for name in layer_names:
+            check(name in layers, f"{path.name} has no layer {name}, only {list(layers)}")
+
+            drawing.append(layers[name])
 
     return drawing
+
+
+def get_styles(element):
+    pairs = [style.split(":", 1) for style in element.get("style", "").split(";") if ":" in style]
+
+    return {name.strip(): value.strip() for name, value in pairs}
+
+
+def set_styles(element, styles):
+    element.set("style", ";".join(f"{name}:{value}" for name, value in styles.items()))
 
 
 def to_level(value, bits_per_pixel):
@@ -286,15 +424,6 @@ def to_brightness(value, bits_per_pixel):
         return to_level(value, 1) * 255
 
     return value // 85 * 85
-
-
-def to_image_value(pixel, bits_per_pixel):
-    red, _, _, alpha = pixel
-
-    if bits_per_pixel == 4:
-        return to_level(alpha, 2) | (to_level(red, 2) << 2)
-
-    return to_level(alpha, bits_per_pixel)
 
 
 def count_elements(pixel_count, bits_per_pixel):
@@ -316,36 +445,64 @@ def pack_row(values, bits_per_pixel, pitch):
 
 def get_name(path, size, bits_per_pixel):
     """The name of both the file and the C++ variable."""
+    return f"{get_identifier(path)}_{size}_{bits_per_pixel}BPP"
+
+
+def get_identifier(path):
     name = path.stem.replace(" ", "").replace("-", "_")
     check(name.isidentifier(), f"{path.name}: C++ can't have a variable with this name")
 
-    return f"{name}_{size}_{bits_per_pixel}BPP"
+    return name
 
 
 def format_elements(elements):
     return "\t" + " ".join(f"0x{element:016X}," for element in elements)
 
 
-def save_header(folder, force, name, type_name, lines, values):
-    guard = f"{name.upper()}_H"
-    path = folder / f"{name}.h"
+def save_header(folder, force, file_name, type_name, variables, enum_values=()):
+    """The variables are the lines of the data and the values of the C++ struct, by the name of the variable."""
+    guard = f"{file_name.upper()}_H"
+    path = folder / f"{file_name}.h"
 
-    # The data is inline, so the program has one copy of it no matter how many files include the header
-    code = "\n".join([
+    code = [
         "#pragma once",
         f"#ifndef {guard}",
         f"#define {guard}",
         "",
         f"#include <DaisySeedFramework/{type_name}.h>",
-        "",
-        f"inline const uint{ELEMENT_BITS}_t {name}_DATA[] = {{",
-        *lines,
-        "};",
-        "",
-        f"static const {type_name} {name} = {{ {values} }};",
-        "",
-        "#endif",
-        ""])
+        ""]
+
+    # The array can copy the variables at compile time only if they are constexpr
+    constant = "constexpr" if enum_values else "const"
+
+    # The data is inline, so the program has one copy of it no matter how many files include the header
+    for name, (lines, values) in variables.items():
+        code += [
+            f"inline const uint{ELEMENT_BITS}_t {name}_DATA[] = {{",
+            *lines,
+            "};",
+            "",
+            f"static {constant} {type_name} {name} = {{ {values} }};",
+            ""]
+
+    if enum_values:
+        code += [
+            f"inline constexpr {type_name} All_{file_name}[] = {{",
+            ",\n".join(f"\t{name}" for name in variables),
+            "};",
+            "",
+            f"enum class {file_name} : uint8_t",
+            "{",
+            ",\n".join(f"\t{value}" for value in enum_values),
+            "};",
+            "",
+            f"inline const {type_name}& Get_{file_name}({file_name} Value)",
+            "{",
+            f"\treturn All_{file_name}[(uint8_t)Value];",
+            "}",
+            ""]
+
+    code = "\n".join([*code, "#endif", ""])
 
     if not force and path.exists() and path.read_text(encoding="utf-8", errors="replace") == code:
         print(f"Not changed {path}")
@@ -397,6 +554,38 @@ def save_preview(path, glyphs, bits_per_pixel):
         # A shape can be wider than the advance, only its own pixels hide the yellow line
         preview.paste(shape, (x, y), shape.point(lambda value: 255 if value else 0))
         draw.rectangle((x - 1, y - 1, x + width, y + height), outline=SHAPE_COLOR)
+
+    preview.save(path)
+    print(f"Saved {path}")
+
+
+def save_bitmap_preview(path, bitmaps, bits_per_pixel):
+    """Shows the pixels as the device draws them, from gray for the layer at the back to white at the front.
+
+    The pink box is around the area of a bitmap, its line is outside of it.
+    """
+    cell_width = max(layers[0].width for layers in bitmaps) + 2 + PREVIEW_SPACING
+    cell_height = max(layers[0].height for layers in bitmaps) + 2 + PREVIEW_SPACING
+    column_count = min(PREVIEW_COLUMN_COUNT, len(bitmaps))
+    row_count = math.ceil(len(bitmaps) / column_count)
+
+    preview = Image.new("RGB", (
+        column_count * cell_width + PREVIEW_SPACING,
+        row_count * cell_height + PREVIEW_SPACING))
+    draw = ImageDraw.Draw(preview)
+
+    for index, layers in enumerate(bitmaps):
+        row, column = divmod(index, column_count)
+        x = PREVIEW_SPACING + column * cell_width + 1
+        y = PREVIEW_SPACING + row * cell_height + 1
+
+        for layer_index, layer in enumerate(layers):
+            front = layer_index / (len(layers) - 1) if len(layers) > 1 else 1
+            brightness = round(BACK_BRIGHTNESS + (255 - BACK_BRIGHTNESS) * front)
+            shape = layer.point(lambda value: to_brightness(value, bits_per_pixel))
+            preview.paste((brightness,) * 3, (x, y, x + layer.width, y + layer.height), shape)
+
+        draw.rectangle((x - 1, y - 1, x + layers[0].width, y + layers[0].height), outline=SHAPE_COLOR)
 
     preview.save(path)
     print(f"Saved {path}")
