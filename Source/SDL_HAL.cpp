@@ -395,6 +395,11 @@ bool SDL_HAL::Deinitialize(void)
 	return true;
 }
 
+void SDL_HAL::SetWindowTitle(cstr Title)
+{
+	SDL_SetWindowTitle(m_Window, Title);
+}
+
 void SDL_HAL::Update(bool Force)
 {
 	SDL_Event event;

@@ -145,6 +145,8 @@ public:
 	bool Initialize(bool AsyncKeyCapture = false, WindowHandle Parent = nullptr);
 	bool Deinitialize(void);
 
+	void SetWindowTitle(cstr Title);
+
 	void SetOnRender(RenderEventHandler Listener)
 	{
 		m_RenderListener = Listener;
